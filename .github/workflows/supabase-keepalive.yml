@@ -2,14 +2,44 @@ name: Mantener activo Supabase
 
 on:
   schedule:
-    - cron: "0 13 */3 * *"   # cada 3 días, 8:00 hora Ecuador
+    - cron: "0 13 * * *"     # todos los días, 8:00 hora Ecuador
   workflow_dispatch:          # botón para ejecutarlo a mano
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Consultar una categoría
+      - name: Consultar y reactivar si está pausado
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_KEY }}
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ppwpaciajftxjbdtbfho
         run: |
-          curl -sf "${{ secrets.SUPABASE_URL }}/rest/v1/categorias?select=id&limit=1" \
-            -H "apikey: ${{ secrets.SUPABASE_KEY }}"
+          URL="${URL%/}"
+          CODIGO=$(curl -s -o respuesta.txt -w "%{http_code}" \
+            "$URL/rest/v1/categorias?select=id&limit=1" -H "apikey: $KEY" || echo "000")
+          echo "Consulta: código $CODIGO"
+
+          if [ "$CODIGO" = "200" ]; then
+            echo "Supabase está activo."
+            exit 0
+          fi
+
+          echo "Supabase no responde. Revisando el estado del proyecto..."
+          ESTADO=$(curl -s "https://api.supabase.com/v1/projects/$REF" \
+            -H "Authorization: Bearer $TOKEN" | grep -o '"status":"[^"]*"')
+          echo "Estado: $ESTADO"
+
+          if echo "$ESTADO" | grep -q "INACTIVE"; then
+            echo "Proyecto pausado. Pidiendo reactivarlo..."
+            R=$(curl -s -o restaurar.txt -w "%{http_code}" -X POST \
+              "https://api.supabase.com/v1/projects/$REF/restore" \
+              -H "Authorization: Bearer $TOKEN")
+            echo "Respuesta: $R"; cat restaurar.txt; echo
+            echo "::warning::El proyecto estaba pausado y se pidió reactivarlo. Tarda unos minutos."
+            exit 0
+          fi
+
+          echo "::error::Supabase respondió $CODIGO y el estado es $ESTADO. Revisar a mano."
+          exit 1
